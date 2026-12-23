@@ -1,1 +1,121 @@
+Terraform is declarative.
+Terraform shows its plan before touching anything.
+Terraform tracks what it built.
+Terraform speaks to every major cloud. 
+but:
+One thing Terraform is not: a configuration management tool. It creates servers; it does not install packages or edit config files inside them once they are running. 
 
+ Terraform in a language called HCL (HashiCorp Configuration Language).
+
+ An emulator is a program that answers exactly like the real service without being the real service. Floci listens on http://localhost:4566
+ and speaks the real AWS API.
+root@escbash-lab:~/labs# aws sts get-caller-identity
+{
+    "UserId": "000000000000",
+    "Account": "000000000000",
+    "Arn": "arn:aws:iam::000000000000:root"
+}
+root@escbash-lab:~/labs# ^C
+
+
+AWS_ACCESS_KEY_ID=mock_key AWS_SECRET_ACCESS_KEY=mock_secret \
+AWS_DEFAULT_REGION=us-east-1 \
+aws --endpoint-url http://localhost:4566 sts get-caller-identity
+
+The --endpoint-url sends the request to floci instead of real AWS, and the three variables supply credentials the emulator accepts. Same call, just wired up explicitly.
+
+ A Terraform configuration is a folder of files ending in .tf. The usual starting point is a single file called main.tf
+
+Create S3 bucket:
+provider "aws" {
+  region                      = "us-east-1"
+  access_key                  = "mock_key"
+  secret_key                  = "mock_secret"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  s3_use_path_style           = true
+  endpoints {
+    s3 = "http://localhost:4566"
+  }
+}
+
+resource "aws_s3_bucket" "first" {
+  bucket = "esc-first-bucket"
+}
+
+
+Where :
+region picks the AWS region.
+access_key and secret_key are the same mock credentials you used with the aws command, since the emulator accepts any.
+The three skip_ lines tell the plugin not to phone real AWS to validate credentials or look up the account, which it would otherwise try on startup.
+s3_use_path_style makes S3 URLs work against a local address.
+The endpoints block is the one doing the magic: it points S3 API calls at floci instead of Amazon.
+
+But in REAL AWS environment, you will only add region and delete everything.. 
+
+
+****************DESTROY**************************************
+
+terraform destroy
+Destroy only touches what Terraform manages. It works from Terraform's own records, not from a scan of your cloud account. A bucket someone made by hand in the console is invisible to it. That cuts both ways: destroy will never surprise-delete something outside your project, but it also cannot clean up click-ops leftovers.
+Destroy is a normal, everyday command in the right context. Lab environments, review environments spun up for a pull request, load test rigs - teams create and destroy these daily, and cheap teardown is one of the big payoffs of infrastructure as code. Against production it is a different story. There, a destroy plan with a big number in it should make your hands sweat, and later in this skill you will meet a setting (prevent_destroy) that acts as a physical guard rail against exactly that accident.
+
+terraform destroy
+******************Its shape is resource "<type>" "<name>"****************
+
+********************************COMMAND INIT*****************************
+terraform init prepares the folder. It reads your configuration, sees which providers it needs (here, aws), and downloads them from the Terraform registry into a hidden .terraform/ directory. You run it once per project, and again only when providers or a few other fundamentals change. Nothing is created in the cloud.
+*****************************************COMMAND PLAN********************
+terraform plan is the preview. Terraform compares what your files describe against what actually exists and prints what it would do about the difference. For a brand new bucket you will see the resource listed with a + (create) and a summary line like:
+Plan: 1 to add, 0 to change, 0 to destroy.
+
+*****************************APPLY*************************************
+terraform apply does the work. It prints the same plan, asks for confirmation, and waits for you to type yes. Anything other than yes aborts untouched. After you confirm, Terraform makes the API calls and reports each resource as it completes:
+
+aws_s3_bucket.first: Creating...
+aws_s3_bucket.first: Creation complete after 0s
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
+***********check changes.. ***************
+aws s3 ls
+
+*************************************TASK 1*******************
+test -d /root/first || {
+mkdir -p /root/first
+cat > /root/first/main.tf <<'EOF'
+provider "aws" {
+  region                      = "us-east-1"
+  access_key                  = "mock_key"
+  secret_key                  = "mock_secret"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  s3_use_path_style           = true
+  endpoints {
+    s3 = "http://localhost:4566"
+  }
+}
+
+resource "aws_s3_bucket" "first" {
+  bucket = "esc-first-bucket"
+}
+EOF
+cd /root/first && terraform init && terraform apply -auto-approve
+}
+
+cd /root/first
+terraform destroy -auto-approve
+
+
+
+
+
+
+
+
+
+
+
+
+ 
